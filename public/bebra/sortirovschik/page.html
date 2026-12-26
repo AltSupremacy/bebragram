@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Сортировщик видео</title>
+<style>
+	:root { color-scheme: dark }
+	* { box-sizing: border-box }
+	html, body { height: 100%; margin: 0 }
+	body { display: flex; flex-direction: column; font: 14px 'Segoe UI', sans-serif; background: #17212b; color: #f5f5f5 }
+	main { flex: 1; overflow-y: auto; padding: 14px }
+	footer { padding: 12px 14px; background: #1d2a37 }
+	h2 { font-size: 15px; margin: 0 0 8px }
+	section { background: #1d2a37; border-radius: 10px; padding: 12px 14px; margin-bottom: 12px }
+	.hint, #problems { color: #8fa6bb; font-size: 13px; margin: 0 0 8px }
+	.chips { display: flex; flex-wrap: wrap; gap: 6px }
+	.chip { display: flex; align-items: center; background: #2b3a4a; border-radius: 8px; padding-left: 10px; max-width: 100% }
+	.chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+	.chip button { background: none; padding: 6px 10px; color: #8fa6bb }
+	.route { display: flex; gap: 12px; padding: 10px 0; border-top: 1px solid #2b3a4a }
+	.route:first-of-type { border: 0 }
+	.route b { flex: 0 0 120px; padding-top: 6px; font-weight: 600 }
+	.route .chips { flex: 1; min-width: 0 }
+	button { font: inherit; color: inherit; background: #2b3a4a; border: 0; border-radius: 8px; padding: 8px 12px; cursor: pointer }
+	button:hover:enabled { background: #35485b }
+	button:disabled { opacity: .45; cursor: default }
+	button:focus-visible, input:focus-visible { outline: 2px solid #5eb5f7; outline-offset: 1px }
+	.add { color: #6ab7f5; padding: 6px 10px }
+	.main { background: #2b7cc0 }
+	.main:hover:enabled { background: #3489d0 }
+	input[type=text] { width: 100%; font: inherit; color: inherit; background: #0e1621; border: 1px solid #33475b; border-radius: 8px; padding: 8px 10px }
+	label { display: flex; align-items: center; gap: 10px; cursor: pointer }
+	label input { width: 17px; height: 17px; flex: none; accent-color: #2b9bf4 }
+	#status { min-height: 20px; margin-bottom: 8px; color: #b8c9d9 }
+	.row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px }
+	#question p { margin: 0 0 8px }
+	#picker { position: fixed; inset: 0; display: flex; flex-direction: column; background: #17212b }
+	#picker header { padding: 12px 14px; background: #1d2a37 }
+	#list { flex: 1; overflow-y: auto }
+	#list label { padding: 8px 14px }
+	#list label:hover { background: #202e3b }
+	#list span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+	.note { color: #8fa6bb; font-size: 12px; white-space: nowrap }
+	[hidden] { display: none !important }
+	@media (pointer: coarse) { input[type=text] { font-size: 16px } footer { padding-bottom: calc(12px + env(safe-area-inset-bottom)) } }
+</style>
+<main>
+	<section>
+		<h2>Откуда брать видео</h2>
+		<div id="from" class="chips"></div>
+	</section>
+	<section>
+		<h2>Куда отправлять</h2>
+		<p class="hint">К каждой длительности можно привязать один или несколько каналов. Пустые категории пропускаются.</p>
+		<div id="routes"></div>
+	</section>
+	<div id="problems"></div>
+</main>
+<footer>
+	<div id="status" role="status"></div>
+	<div id="actions" class="row">
+		<button id="old" class="main">Отсортировать старые</button>
+		<label><input id="live" type="checkbox"> Новые автоматически</label>
+		<button id="stop">Стоп</button>
+	</div>
+	<div id="question" hidden>
+		<p id="text"></p>
+		<div class="row"><button id="yes" class="main">Отправить</button><button id="no">Отмена</button></div>
+	</div>
+</footer>
+<div id="picker" hidden>
+	<header>
+		<h2 id="title"></h2>
+		<input id="search" type="text" placeholder="Поиск по названию" aria-label="Поиск по названию">
+	</header>
+	<div id="list"></div>
+	<footer class="row"><button id="done" class="main">Готово</button><button id="cancel">Отмена</button></footer>
+</div>
+<script src="../bridge.js"></script>
+<script>
+	const CATEGORIES = [['short', 'До 1 минуты'], ['medium', 'От 1 до 3 минут'], ['long', 'От 3 минут']];
+	const $ = id => document.getElementById(id);
+	const make = (tag, text = '', className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
+	let config = { from: [], to: { short: [], medium: [], long: [] }, live: false };
+	let chats = [], folders = [], busy = false, picking = null, picked = new Map();
+
+	const listOf = place => place === 'from' ? config.from : config.to[place];
+	function change(place, list) {
+		const next = structuredClone(config);
+		if (place === 'from') next.from = list; else next.to[place] = list;
+		config = next;
+		bebra.post({ change: { from: next.from, to: next.to } });
+		draw();
+	}
+
+	function chips(box, place) {
+		box.replaceChildren(...listOf(place).map(entry => {
+			const chip = make('div', '', 'chip');
+			const remove = make('button', '✕');
+			remove.setAttribute('aria-label', `Убрать ${entry.title}`);
+			remove.disabled = busy;
+			remove.onclick = () => change(place, listOf(place).filter(({ key }) => key !== entry.key));
+			chip.append(make('span', (entry.key.startsWith('folder') ? 'Папка: ' : '') + entry.title), remove);
+			return chip;
+		}));
+		const add = make('button', '+ Добавить', 'add');
+		add.disabled = busy || !chats.length;
+		add.onclick = () => pick(place);
+		box.append(add);
+	}
+
+	function draw() {
+		chips($('from'), 'from');
+		$('routes').replaceChildren(...CATEGORIES.map(([category, name]) => {
+			const row = make('div', '', 'route'), box = make('div', '', 'chips');
+			chips(box, category);
+			row.append(make('b', name), box);
+			return row;
+		}));
+		const ready = config.from.length && CATEGORIES.some(([category]) => config.to[category].length);
+		$('old').disabled = busy || !ready;
+		$('live').disabled = !ready;
+		$('live').checked = config.live;
+		$('stop').hidden = !busy;
+	}
+
+	function pick(place) {
+		picking = place;
+		picked = new Map(listOf(place).map(entry => [entry.key, entry]));
+		$('title').textContent = place === 'from' ? 'Откуда брать видео'
+			: `${CATEGORIES.find(([category]) => category === place)[1]}: куда отправлять`;
+		$('search').value = '';
+		$('picker').hidden = false;
+		drawList();
+		$('search').focus();
+	}
+
+	function drawList() {
+		const text = $('search').value.trim().toLowerCase();
+		const targets = new Set(CATEGORIES.flatMap(([category]) => config.to[category].map(({ key }) => key)));
+		const all = picking === 'from'
+			? [...folders.map(folder => ({ ...folder, note: 'папка' })),
+				...chats.filter(({ key }) => key !== 'saved' && !targets.has(key))
+					.map(chat => ({ ...chat, note: chat.closed ? 'пересылка запрещена' : '', off: chat.closed }))]
+			: chats.filter(chat => chat.canPost);
+		$('list').replaceChildren(...all.filter(({ title }) => title.toLowerCase().includes(text)).map(({ key, title, note, off }) => {
+			const row = make('label'), box = Object.assign(make('input'), { type: 'checkbox', checked: picked.has(key), disabled: Boolean(off) });
+			box.onchange = () => { box.checked ? picked.set(key, { key, title }) : picked.delete(key); };
+			row.append(box, make('span', title), make('span', note ?? '', 'note'));
+			return row;
+		}));
+	}
+
+	$('search').oninput = drawList;
+	$('done').onclick = () => { $('picker').hidden = true; change(picking, [...picked.values()]); };
+	$('cancel').onclick = () => { $('picker').hidden = true; };
+	document.onkeydown = event => { if (event.key === 'Escape') $('picker').hidden = true; };
+
+	const ask = on => { $('question').hidden = !on; $('actions').hidden = on; };
+	$('old').onclick = () => bebra.post({ old: true });
+	$('live').onchange = () => bebra.post({ live: $('live').checked });
+	$('stop').onclick = () => bebra.post({ stop: true });
+	$('yes').onclick = () => { ask(false); bebra.post({ yes: true }); };
+	$('no').onclick = () => { ask(false); bebra.post({ no: true }); };
+
+	bebra.onMessage(data => {
+		if (data.status !== undefined) $('status').textContent = data.status;
+		if (data.config) {
+			({ config, chats, folders, busy } = data);
+			if (busy) $('picker').hidden = true;
+			$('problems').textContent = data.problems.length ? `Пропущены: ${data.problems.join('; ')}` : '';
+			draw();
+		}
+		if (data.question) {
+			const { counts, sources, closed, minutes } = data.question;
+			const all = counts.short + counts.medium + counts.long;
+			const time = minutes < 90 ? `${minutes} мин` : `${Math.round(minutes / 60)} ч`;
+			$('text').textContent = all
+				? `Источников: ${sources}. Отправить ${all} видео (${CATEGORIES.map(([category, name]) => `${name.toLowerCase()}: ${counts[category]}`).join(', ')})? Займёт примерно ${time}.`
+					+ (all > 1000 ? ' Это много: Telegram может на время запретить тебе пересылку.' : '')
+				: 'Новых для отправки видео нет: всё уже разобрано.';
+			if (closed) $('text').textContent += ` Каналов с запретом пересылки: ${closed}, их пропустим.`;
+			$('yes').hidden = !all;
+			ask(true);
+		}
+	});
+	draw();
+</script>
+</html>

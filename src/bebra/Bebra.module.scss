@@ -1,0 +1,137 @@
+.root {
+  :global(.modal-dialog) {
+    display: flex;
+    flex-direction: column;
+    width: min(100%, 40rem);
+    max-width: none;
+    height: min(100%, 48rem);
+  }
+}
+
+.frameContent,
+.mediaContent {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+}
+
+.frame {
+  flex: 1;
+  width: 100%;
+  border: 0;
+  background: #17212b;
+}
+
+.controls,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.5rem 1rem;
+}
+
+.actions {
+  padding-bottom: calc(0.5rem + env(safe-area-inset-bottom));
+}
+
+.select,
+.input {
+  padding: 0.5rem 0.75rem;
+  border: 0.0625rem solid var(--color-borders-input);
+  border-radius: var(--border-radius-default-small);
+
+  font: inherit;
+  font-size: 1rem;
+  color: var(--color-text);
+
+  background: var(--color-background);
+}
+
+.select {
+  flex: 1 1 9rem;
+  min-width: 0;
+
+  &:hover {
+    border-color: var(--color-primary);
+  }
+}
+
+.input {
+  width: 100%;
+}
+
+.status {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0 1rem 0.5rem;
+}
+
+.statusText {
+  flex: 1;
+}
+
+.hint {
+  font-size: 0.875rem;
+  color: var(--color-text-secondary);
+}
+
+.list {
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
+  gap: 0.0625rem;
+  align-content: start;
+}
+
+.selected {
+  &::after {
+    opacity: 1 !important;
+    background: rgba(43, 155, 244, 0.45) !important;
+  }
+}
+
+.row {
+  position: relative;
+
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+
+  width: 100%;
+  padding: 0.625rem 1rem;
+  border: 0;
+
+  font: inherit;
+  color: var(--color-text);
+  text-align: start;
+
+  background: none;
+
+  &:hover {
+    background: var(--color-chat-hover);
+  }
+
+  &.selected {
+    background: rgba(43, 155, 244, 0.3);
+  }
+}
+
+.rowTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.openMedia {
+  margin: 0.5rem;
+}

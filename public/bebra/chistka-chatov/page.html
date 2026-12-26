@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Чистка чатов</title>
+<style>
+	:root { color-scheme: dark }
+	* { box-sizing: border-box }
+	html, body { height: 100%; margin: 0 }
+	body { display: flex; flex-direction: column; font: 14px 'Segoe UI', sans-serif; background: #17212b; color: #f5f5f5 }
+	header, footer { padding: 12px 14px; background: #1d2a37 }
+	#kinds, #actions { display: flex; flex-wrap: wrap; gap: 8px }
+	button { font: inherit; color: inherit; background: #2b3a4a; border: 0; border-radius: 8px; padding: 8px 12px; cursor: pointer }
+	button:hover:enabled { background: #35485b }
+	button:disabled { opacity: .45; cursor: default }
+	button:focus-visible, input:focus-visible { outline: 2px solid #5eb5f7; outline-offset: 1px }
+	#kinds button[aria-pressed=true] { background: #2b7cc0 }
+	#remove, #sure { background: #a53c3c }
+	#remove:hover:enabled, #sure:hover:enabled { background: #c04848 }
+	input[type=text] { width: 100%; font: inherit; color: inherit; background: #0e1621; border: 1px solid #33475b; border-radius: 8px; padding: 8px 10px }
+	#search { margin-top: 10px }
+	#tools { display: flex; gap: 14px; margin-top: 10px; color: #8fa6bb }
+	#tools button { background: none; padding: 0; color: #6ab7f5 }
+	#total { margin-right: auto }
+	main { flex: 1; overflow-y: auto }
+	label { display: flex; align-items: center; gap: 10px; padding: 8px 14px; cursor: pointer }
+	label:hover { background: #202e3b }
+	label input { width: 17px; height: 17px; flex: none; accent-color: #2b9bf4 }
+	.title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+	.note { color: #8fa6bb; font-size: 12px; white-space: nowrap }
+	#empty { padding: 40px 20px; text-align: center; color: #8fa6bb }
+	#status { min-height: 20px; margin-bottom: 8px; color: #b8c9d9 }
+	#confirm p, #choose p { margin: 0 0 8px }
+	#confirm div, #choose div { display: flex; gap: 8px }
+	#choose #folders { flex-wrap: wrap; margin-bottom: 8px; max-height: 130px; overflow-y: auto }
+	[hidden] { display: none !important }
+	@media (pointer: coarse) { input[type=text] { font-size: 16px } footer { padding-bottom: calc(12px + env(safe-area-inset-bottom)) } }
+</style>
+<header>
+	<div id="kinds"></div>
+	<input id="search" type="text" placeholder="Поиск по названию" aria-label="Поиск по названию">
+	<div id="tools">
+		<span id="total"></span>
+		<button id="all">Выделить всё</button>
+		<button id="none">Снять</button>
+		<button id="reload">Обновить</button>
+	</div>
+</header>
+<main><div id="list"></div><div id="empty">Загружаю чаты…</div></main>
+<footer>
+	<div id="status" role="status"></div>
+	<div id="actions">
+		<button id="mute"></button>
+		<button id="unmute"></button>
+		<button id="archive"></button>
+		<button id="unarchive"></button>
+		<button id="folder"></button>
+		<button id="remove"></button>
+		<button id="stop" hidden>Стоп</button>
+	</div>
+	<div id="choose" hidden>
+		<p>В какую папку добавить? Из других папок чаты не пропадут.</p>
+		<div id="folders"></div>
+		<div>
+			<input id="name" type="text" maxlength="12" placeholder="Новая папка" aria-label="Название новой папки">
+			<button id="create" disabled>Создать</button>
+			<button id="back">Отмена</button>
+		</div>
+	</div>
+	<div id="confirm" hidden>
+		<p id="question"></p>
+		<div>
+			<input id="count" type="text" inputmode="numeric" aria-label="Число чатов">
+			<button id="sure" disabled>Удалить</button>
+			<button id="cancel">Отмена</button>
+		</div>
+	</div>
+</footer>
+<script src="../bridge.js"></script>
+<script>
+	const KINDS = [['groups', 'Группы'], ['channels', 'Каналы'], ['bots', 'Боты'], ['contacts', 'Контакты'], ['people', 'Не контакты'], ['deleted', 'Удалённые']];
+	const $ = id => document.getElementById(id);
+	let chats = [], folders = [], selected = new Set(), shown = new Set(), working = false, loaded = false;
+
+	const fits = {
+		mute: chat => !chat.muted, unmute: chat => chat.muted,
+		archive: chat => !chat.archived, unarchive: chat => chat.archived, folder: () => true,
+		remove: chat => !chat.own && !chat.pinned,
+	};
+	const chosen = action => chats.filter(chat => selected.has(chat.key) && fits[action](chat));
+	const visible = () => {
+		const text = $('search').value.trim().toLowerCase();
+		return chats.filter(chat => (!shown.size || shown.has(chat.kind)) && chat.title.toLowerCase().includes(text));
+	};
+
+	const chips = KINDS.map(([kind, name]) => {
+		const button = document.createElement('button');
+		button.onclick = () => {
+			shown.has(kind) ? shown.delete(kind) : shown.add(kind);
+			draw();
+		};
+		$('kinds').append(button);
+		return { kind, name, button };
+	});
+
+	function draw() {
+		for (const { kind, name, button } of chips) {
+			button.textContent = `${name} ${chats.filter(chat => chat.kind === kind).length}`;
+			button.setAttribute('aria-pressed', shown.has(kind));
+		}
+		const list = visible();
+		$('list').replaceChildren(...list.map(chat => {
+			const row = document.createElement('label');
+			const box = document.createElement('input');
+			box.type = 'checkbox';
+			box.checked = selected.has(chat.key);
+			box.disabled = working;
+			box.onchange = () => { box.checked ? selected.add(chat.key) : selected.delete(chat.key); buttons(); };
+			const title = document.createElement('span');
+			title.className = 'title';
+			title.textContent = chat.title;
+			const note = document.createElement('span');
+			note.className = 'note';
+			note.textContent = [chat.own && 'твой', chat.admin && !chat.own && 'ты админ', chat.pinned && 'закреплён',
+				chat.archived && 'архив', chat.muted && 'без звука', chat.unread && `+${chat.unread}`].filter(Boolean).join(' · ');
+			row.append(box, title, note);
+			return row;
+		}));
+		$('empty').hidden = list.length > 0;
+		if (loaded) $('empty').textContent = 'Здесь пусто';
+		buttons();
+	}
+
+	function buttons() {
+		$('total').textContent = `Выбрано ${selected.size} из ${chats.length}`;
+		for (const [action, name] of [['mute', 'Заглушить'], ['unmute', 'Включить звук'],
+			['archive', 'В архив'], ['unarchive', 'Из архива'], ['folder', 'В папку'], ['remove', 'Удалить']]) {
+			const count = chosen(action).length;
+			$(action).textContent = count ? `${name} ${count}` : name;
+			$(action).disabled = !count;
+			$(action).hidden = working;
+		}
+		$('stop').hidden = !working;
+		for (const id of ['all', 'none', 'reload']) $(id).disabled = working;
+		closeConfirm();
+	}
+
+	function closeConfirm() {
+		$('confirm').hidden = $('choose').hidden = true;
+		$('actions').hidden = false;
+	}
+
+	const send = (action, count) => bebra.post({ action, count, keys: chosen(action).map(chat => chat.key) });
+
+	$('search').oninput = draw;
+	$('all').onclick = () => { for (const chat of visible()) selected.add(chat.key); draw(); };
+	$('none').onclick = () => { selected.clear(); draw(); };
+	$('reload').onclick = () => bebra.post({ reload: true });
+	$('stop').onclick = () => bebra.post({ stop: true });
+	$('mute').onclick = () => send('mute');
+	$('unmute').onclick = () => send('unmute');
+	$('archive').onclick = () => send('archive');
+	$('unarchive').onclick = () => send('unarchive');
+
+	const toFolder = where => {
+		bebra.post({ action: 'folder', keys: chosen('folder').map(chat => chat.key), ...where });
+		closeConfirm();
+	};
+	$('folder').onclick = () => {
+		$('folders').replaceChildren(...folders.map(({ id, title, count }) => {
+			const button = document.createElement('button');
+			button.textContent = `${title} · ${count}`;
+			button.onclick = () => toFolder({ folder: id });
+			return button;
+		}));
+		$('name').value = '';
+		$('create').disabled = true;
+		$('actions').hidden = true;
+		$('choose').hidden = false;
+	};
+	$('name').oninput = () => { $('create').disabled = !$('name').value.trim(); };
+	$('name').onkeydown = event => {
+		if (event.key === 'Enter' && !$('create').disabled) $('create').click();
+		if (event.key === 'Escape') closeConfirm();
+	};
+	$('create').onclick = () => toFolder({ title: $('name').value.trim() });
+	$('back').onclick = closeConfirm;
+	$('remove').onclick = () => {
+		const list = chosen('remove');
+		const skipped = selected.size - list.length;
+		const parts = KINDS.map(([kind, name]) => [name.toLowerCase(), list.filter(chat => chat.kind === kind).length])
+			.filter(([, count]) => count).map(([name, count]) => `${name}: ${count}`).join(', ');
+		$('question').textContent = `Удалить навсегда ${list.length} (${parts})? Из групп и каналов ты выйдешь, переписка с людьми и ботами удалится только у тебя.`
+			+ (skipped ? ` Твои и закреплённые не тронем: ${skipped}.` : '') + ` Для подтверждения напиши ${list.length}.`;
+		$('count').value = '';
+		$('sure').disabled = true;
+		$('actions').hidden = true;
+		$('confirm').hidden = false;
+		$('count').focus();
+	};
+	$('count').oninput = () => { $('sure').disabled = $('count').value.trim() !== String(chosen('remove').length); };
+	$('count').onkeydown = event => {
+		if (event.key === 'Enter' && !$('sure').disabled) $('sure').click();
+		if (event.key === 'Escape') closeConfirm();
+	};
+	$('sure').onclick = () => { send('remove', $('count').value.trim()); closeConfirm(); };
+	$('cancel').onclick = closeConfirm;
+
+	bebra.onMessage(data => {
+		if (data.status !== undefined) $('status').textContent = data.status;
+		if (data.working !== undefined) { working = data.working; draw(); }
+		if (data.folders) folders = data.folders;
+		if (data.chats) {
+			loaded = true;
+			chats = data.chats;
+			const keys = new Set(chats.map(chat => chat.key));
+			selected = new Set([...selected].filter(key => keys.has(key)));
+			draw();
+		}
+	});
+	draw();
+</script>
+</html>
